@@ -26,6 +26,11 @@ Perl or other scripting languages.
   * **halftime:** Print half the time between two specified times on the
     same day; by default, the current time is used as start time and 22:00
     (10 pm) is used as end time. Python 3 script.
+  * **jsfetch:** Fetch a web page that needs JavaScript and print its main
+    text (including author, date, and image captions) as Markdown, leaving
+    out navigation and other page furniture. Requires Chromium or Google
+    Chrome and [trafilatura](https://trafilatura.readthedocs.io/). Python 3
+    script.
   * **listdir:** Create a simple listing of a directory and its
     subdirectories in HTML format. Requires
     [txt2html](http://txt2html.sourceforge.net/). Bash shell script.

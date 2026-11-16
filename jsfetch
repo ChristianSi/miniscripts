@@ -1,21 +1,57 @@
-#!/usr/bin/env bash
-# Render a URL with Chromium (or Google Chrome) and convert the resulting HTML
-# to plain text with w3m.
-set -euo pipefail
+#!/usr/bin/env python3
+"""Render a URL with Chromium (or Google Chrome) and extract its main text with trafilatura.
 
-browser=
-for candidate in chromium chromium-browser google-chrome google-chrome-stable; do
-  if command -v "$candidate" >/dev/null 2>&1; then
-    browser=$candidate
-    break
-  fi
-done
-if [[ -z $browser ]]; then
-  echo "jsfetch: no Chromium or Google Chrome found" >&2
-  exit 1
-fi
+Navigation and other page furniture (menus, "read this too" teasers, comments) are
+dropped, while article details such as the author, the date, and image captions are
+kept. The output is Markdown, preceded by a short header line with author and date
+(as far as they could be determined; if neither is known, the header line is omitted).
 
-# --log-level=3: only report fatal errors (suppresses noisy NSS messages etc.)
-# --disable-3d-apis: no WebGL (not needed for text; avoids software-WebGL warnings)
-"$browser" --headless --log-level=3 --disable-3d-apis --dump-dom --virtual-time-budget=5000 "$1" |
-  w3m -dump -cols 120 -T text/html
+Dependencies:
+
+* Chromium or Google Chrome: renders the page, including JavaScript
+  (Debian: apt install chromium; Ubuntu: apt install chromium-browser, which installs
+  the snap; or the .deb from google.com/chrome)
+* trafilatura: extracts the main text and metadata (pip install trafilatura)
+"""
+
+import argparse
+import shutil
+import subprocess
+
+import trafilatura
+
+BROWSERS = ('chromium', 'chromium-browser', 'google-chrome', 'google-chrome-stable')
+
+
+def render(url: str) -> str:
+    """Render *url* in a headless browser and return the resulting HTML."""
+    browser = next((b for b in BROWSERS if shutil.which(b)), None)
+    if browser is None:
+        raise RuntimeError('no Chromium or Google Chrome found')
+    # --log-level=3: only report fatal errors (suppresses noisy NSS messages etc.)
+    # --disable-3d-apis: no WebGL (not needed for text; avoids software-WebGL warnings)
+    return subprocess.run([browser, '--headless', '--log-level=3', '--disable-3d-apis',
+                           '--dump-dom', '--virtual-time-budget=5000', url],
+                          stdout=subprocess.PIPE, text=True, check=True).stdout
+
+
+def extract(html: str, url: str) -> str:
+    """Return the main text of *html* as Markdown, preceded by an author/date line if known."""
+    text = trafilatura.extract(html, url=url, output_format='markdown',
+                               include_comments=False)
+    if not text:
+        raise RuntimeError(f'no main text found in {url}')
+    meta = trafilatura.extract_metadata(html, default_url=url)
+    header = ' | '.join(filter(None, (meta and meta.author, meta and meta.date)))
+    return f'{header}\n\n{text}' if header else text
+
+
+if __name__ == '__main__':
+    try:
+        parser = argparse.ArgumentParser(description='Render a URL with Chromium (or Google '
+                'Chrome) and extract its main text with trafilatura.')
+        parser.add_argument('url', help='the URL of the page to fetch')
+        args = parser.parse_args()
+        print(extract(render(args.url), args.url))
+    except Exception as e:
+        exit(f'jsfetch.py: {e.__class__.__name__}: {e}')
