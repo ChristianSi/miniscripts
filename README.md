@@ -43,7 +43,7 @@ Perl or other scripting languages.
   * **randomletter:** Generate a random letter (from 'a' to 'z'). Lua
     script.
   * **scorecalculator:** Calculate the total score of various choices
-    listed in a CSV files by ranking and combining individual scores.
+    listed in a CSV files by scoring and combining individual scores.
     Python 3 script.
   * **sentcheck:** List all sentences in a text (plain text document) that
     may be overly complex (containing too many words or too many breaks
