@@ -1,0 +1,230 @@
+#!/usr/bin/env python3
+"""List each heading in a Markdown file with the word count of its section.
+
+Copyright (c) 2026 Christian Siefkes.
+
+Licensed under the MIT License; see https://opensource.org/license/mit for the
+full text.
+
+A section runs from its heading to the next heading (of any level) or the end
+of the file. With --total, a section also includes all its subsections.
+With --max-level N, headings deeper than level N don't get entries of their
+own; their words are counted as part of the section above them.
+
+Handles ATX (# ...) and setext (underlined with === / ---) headings, ignores
+"headings" inside fenced code blocks, skips YAML front matter, and counts only
+tokens containing a letter or digit (so list bullets, table pipes, and
+horizontal rules don't count as words). The words of a heading itself count
+toward its section. Link/image URLs are not counted.
+"""
+
+import argparse
+import csv
+import os
+import re
+import sys
+
+ATX_RE = re.compile(r'^ {0,3}(#{1,6})(?:[ \t]+(.*?))?(?:[ \t]+#+)?[ \t]*$')
+FENCE_RE = re.compile(r'^ {0,3}(`{3,}|~{3,})')
+SETEXT_RE = re.compile(r'^ {0,3}(=+|-+)[ \t]*$')
+LINK_RE = re.compile(r'!?\[([^\]]*)\]\([^)]*\)')   # [text](url) -> text
+HTML_COMMENT_RE = re.compile(r'<!--.*?-->', re.S)
+WORD_RE = re.compile(r'\w', re.UNICODE)
+
+
+def count_words(text, skip_code):
+    text = HTML_COMMENT_RE.sub(' ', text)
+    text = LINK_RE.sub(r'\1', text)
+    return sum(1 for tok in text.split() if WORD_RE.search(tok))
+
+
+def parse(lines, skip_code=False):
+    """Return list of [level, title, words]; level 0 = text before 1st heading."""
+    sections = [[0, '(before first heading)', 0]]
+    i = 0
+    # Skip YAML front matter
+    if lines and lines[0].strip() == '---':
+        for j in range(1, len(lines)):
+            if lines[j].strip() in ('---', '...'):
+                i = j + 1
+                break
+    fence = None
+    para = []  # lines of the current paragraph (for setext detection)
+
+    def flush():
+        if para:
+            sections[-1][2] += count_words('\n'.join(para), skip_code)
+            para.clear()
+
+    while i < len(lines):
+        line = lines[i]
+        m = FENCE_RE.match(line)
+        if fence:
+            if m and m.group(1)[0] == fence[0] and len(m.group(1)) >= len(fence):
+                fence = None
+            elif not skip_code:
+                sections[-1][2] += count_words(line, skip_code)
+            i += 1
+            continue
+        if m:
+            flush()
+            fence = m.group(1)
+            i += 1
+            continue
+        m = ATX_RE.match(line)
+        if m:
+            flush()
+            title = (m.group(2) or '').strip()
+            sections.append([len(m.group(1)), title,
+                             count_words(title, skip_code)])
+            i += 1
+            continue
+        m = SETEXT_RE.match(line)
+        if m and para:
+            title = ' '.join(p.strip() for p in para)
+            para.clear()
+            sections.append([1 if m.group(1)[0] == '=' else 2, title,
+                             count_words(title, skip_code)])
+            i += 1
+            continue
+        if line.strip():
+            para.append(line)
+        else:
+            flush()
+        i += 1
+    flush()
+    return sections
+
+
+def limit_levels(sections, max_level):
+    """Merge sections deeper than max_level into the section above them."""
+    merged = []
+    for section in sections:
+        if section[0] > max_level and merged:
+            merged[-1][2] += section[2]
+        else:
+            merged.append(section)
+    return merged
+
+
+def max_level_arg(value):
+    level = int(value)
+    if not 1 <= level <= 6:
+        raise argparse.ArgumentTypeError('must be between 1 and 6')
+    return level
+
+
+def add_totals(sections):
+    totals = []
+    for idx, (level, _, words) in enumerate(sections):
+        total = words
+        if level > 0:
+            for lvl2, _, w2 in sections[idx + 1:]:
+                if 0 < lvl2 <= level:
+                    break
+                total += w2
+        totals.append(total)
+    return totals
+
+
+
+def csv_name(path):
+    """Derive the CSV file name from an input file: file.md -> file-words.csv."""
+    return os.path.splitext(path)[0] + '-words.csv'
+
+
+def write_csv(dest, results, total, with_file):
+    """Write (path, sections, totals) results as CSV to dest ('-' = stdout)."""
+    f = (sys.stdout if dest == '-'
+         else open(dest, 'w', encoding='utf-8', newline=''))
+    writer = csv.writer(f, lineterminator='\n')
+    header = ['Level', 'Heading', 'Word count']
+    if total:
+        header.append('Total word count')
+    if with_file:
+        header.insert(0, 'File')
+    writer.writerow(header)
+    for path, sections, totals in results:
+        for (level, title, words), tot in zip(sections, totals):
+            if level == 0 and words == 0:
+                continue
+            row = ['#' * level, title, words]
+            if total:
+                row.append(tot)
+            if with_file:
+                row.insert(0, path)
+            writer.writerow(row)
+    if f is not sys.stdout:
+        f.close()
+
+
+def print_results(path, sections, totals, args, n, multiple):
+    if multiple:
+        print(('\n' if n else '') + f'== {path} ==')
+    width = len(str(max(totals + [1])))
+    for (level, title, words), total in zip(sections, totals):
+        if level == 0 and words == 0:
+            continue
+        if level == 0:
+            label = title
+        else:
+            indent = '' if args.no_indent else '  ' * (level - 1)
+            label = f"{indent}{'#' * level} {title}"
+        if args.total:
+            print(f'{words:>{width}}  {total:>{width}}  {label}')
+        else:
+            print(f'{words:>{width}}  {label}')
+    file_total = sum(s[2] for s in sections)
+    print(f'{file_total:>{width}}  (whole file)')
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__.split('\n\n')[0])
+    ap.add_argument('files', nargs='*', help='Markdown files (default: stdin)')
+    ap.add_argument('-t', '--total', action='store_true',
+                    help='also show totals including subsections')
+    ap.add_argument('-c', '--skip-code', action='store_true',
+                    help="don't count words inside fenced code blocks")
+    ap.add_argument('--no-indent', action='store_true',
+                    help="don't indent headings by level")
+    ap.add_argument('-l', '--max-level', metavar='N', type=max_level_arg,
+                    help='list headings only down to level N (1-6); deeper '
+                         'sections are counted as part of the one above')
+    out = ap.add_mutually_exclusive_group()
+    out.add_argument('--csv', action='store_true',
+                     help='write results as CSV instead of printing them, '
+                          'one file per input: file.md -> file-words.csv')
+    out.add_argument('-o', '--output', metavar='FILE',
+                     help='write results as CSV to FILE ("-" for stdout); '
+                          'with several inputs, adds a File column')
+    args = ap.parse_args()
+
+    sources = args.files or ['-']
+    if args.csv and '-' in sources:
+        ap.error('--csv needs input file names to derive the CSV names from; '
+                 'use -o FILE when reading stdin')
+    multiple = len(sources) > 1
+    results = []
+    for n, path in enumerate(sources):
+        if path == '-':
+            text = sys.stdin.read()
+        else:
+            with open(path, encoding='utf-8') as f:
+                text = f.read()
+        sections = parse(text.splitlines(), args.skip_code)
+        if args.max_level:
+            sections = limit_levels(sections, args.max_level)
+        totals = add_totals(sections)
+        if args.csv:
+            write_csv(csv_name(path), [(path, sections, totals)],
+                      args.total, False)
+        elif args.output:
+            results.append((path, sections, totals))
+        else:
+            print_results(path, sections, totals, args, n, multiple)
+    if args.output:
+        write_csv(args.output, results, args.total, multiple)
+
+
+if __name__ == '__main__':
+    main()

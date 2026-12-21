@@ -34,14 +34,16 @@ Perl or other scripting languages.
   * **listdir:** Create a simple listing of a directory and its
     subdirectories in HTML format. Requires
     [txt2html](http://txt2html.sourceforge.net/). Bash shell script.
+  * **mdsections:** List each heading in a Markdown file with the word
+    count of its section, optionally including subsections and limited to
+    a maximum heading level. Results can be printed or written as CSV.
+    Python 3 script.
   * **multimov:** Move a specified number of files with the same extension
     to another directory. Python 3 script.
   * **odta4:** Change the paper format of one or more ODT (LibreOffice,
     OpenOffice) documents to A4. POSIX shell script.
   * **random:** Return a random number in range 0 to 1 (float), 0 to N
     (integer), or X to Y (integer, with offset). Perl script.
-  * **randomletter:** Generate a random letter (from 'a' to 'z'). Lua
-    script.
   * **scorecalculator:** Calculate the total score of various choices
     listed in a CSV files by scoring and combining individual scores.
     Python 3 script.
